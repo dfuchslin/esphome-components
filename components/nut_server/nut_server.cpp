@@ -339,8 +339,9 @@ void NutServerComponent::process_command(NutClient &client, const std::string &c
         handle_list_var(client, subargs);
       } else if (subcmd == "CMD") {
         handle_list_cmd(client, subargs);
-      } else if (subcmd == "CLIENTS") {
-        handle_list_clients(client);
+      } else if (subcmd == "CLIENT" || subcmd == "CLIENTS") {
+        // The protocol command is LIST CLIENT <ups>; CLIENTS kept for compatibility
+        handle_list_clients(client, subargs);
       } else if (subcmd == "RW") {
         handle_list_rwvar(client, subargs);
       } else if (subcmd == "ENUM") {
@@ -362,6 +363,16 @@ void NutServerComponent::process_command(NutClient &client, const std::string &c
       
       if (subcmd == "VAR") {
         handle_get_var(client, subargs);
+      } else if (subcmd == "UPSDESC") {
+        handle_get_upsdesc(client, subargs);
+      } else if (subcmd == "NUMLOGINS") {
+        handle_get_numlogins(client, subargs);
+      } else if (subcmd == "DESC") {
+        handle_get_desc(client, subargs);
+      } else if (subcmd == "TYPE") {
+        handle_get_type(client, subargs);
+      } else if (subcmd == "CMDDESC") {
+        handle_get_cmddesc(client, subargs);
       } else {
         send_error(client, "INVALID-ARGUMENT");
       }
@@ -467,6 +478,7 @@ void NutServerComponent::handle_list_var(NutClient &client, const std::string &a
   
   // Standard NUT variables mapping to actual UPS data
   std::vector<std::string> variables = {
+    "device.mfr", "device.model", "device.serial", "device.type",
     "ups.mfr", "ups.model", "ups.status", "ups.serial", "ups.firmware",
     "battery.charge", "battery.voltage", "battery.voltage.nominal", "battery.runtime",
     "input.voltage", "input.voltage.nominal", "input.frequency", 
@@ -524,25 +536,158 @@ void NutServerComponent::handle_list_cmd(NutClient &client, const std::string &a
   send_response(client, response);
 }
 
-void NutServerComponent::handle_list_clients(NutClient &client) {
-  std::string response = "BEGIN LIST CLIENT\n";
-  
-  uint32_t now = millis();
+void NutServerComponent::handle_list_clients(NutClient &client, const std::string &args) {
+  // Protocol format (as upsd): BEGIN LIST CLIENT <ups> / CLIENT <ups> <ip> / END LIST CLIENT <ups>
+  std::string ups_name = get_ups_name();
+  if (!args.empty() && args != ups_name) {
+    send_error(client, "UNKNOWN-UPS");
+    return;
+  }
+
   // Note: clients_mutex_ is already held by the calling context (server loop)
-  
-  for (size_t i = 0; i < clients_.size(); ++i) {
-    const auto &c = clients_[i];
+  std::string response = "BEGIN LIST CLIENT " + ups_name + "\n";
+  for (const auto &c : clients_) {
     if (c.is_active()) {
-      // Format: CLIENT <ip> <connected_time> <status>
-      std::string status = c.is_authenticated() ? "authenticated" : "connected";
-      uint32_t connected_time = (now - c.connect_time) / 1000; // seconds
-      
-      response += "CLIENT " + c.remote_ip + " " + std::to_string(connected_time) + " " + status + "\n";
+      response += "CLIENT " + ups_name + " " + c.remote_ip + "\n";
     }
   }
-  
-  response += "END LIST CLIENT\n";
+  response += "END LIST CLIENT " + ups_name + "\n";
   send_response(client, response);
+}
+
+void NutServerComponent::handle_get_upsdesc(NutClient &client, const std::string &args) {
+  auto parts = split_args(args);
+  if (parts.size() != 1) {
+    send_error(client, "INVALID-ARGUMENT");
+    return;
+  }
+  if (parts[0] != get_ups_name()) {
+    send_error(client, "UNKNOWN-UPS");
+    return;
+  }
+  send_response(client, "UPSDESC " + parts[0] + " \"" + get_ups_description() + "\"\n");
+}
+
+void NutServerComponent::handle_get_numlogins(NutClient &client, const std::string &args) {
+  auto parts = split_args(args);
+  if (parts.size() != 1) {
+    send_error(client, "INVALID-ARGUMENT");
+    return;
+  }
+  if (parts[0] != get_ups_name()) {
+    send_error(client, "UNKNOWN-UPS");
+    return;
+  }
+  // upsd counts clients that sent LOGIN for this UPS; authenticated clients are the closest match here
+  int logins = 0;
+  for (const auto &c : clients_) {
+    if (c.is_active() && c.is_authenticated()) {
+      logins++;
+    }
+  }
+  send_response(client, "NUMLOGINS " + parts[0] + " " + std::to_string(logins) + "\n");
+}
+
+void NutServerComponent::handle_get_desc(NutClient &client, const std::string &args) {
+  auto parts = split_args(args);
+  if (parts.size() != 2) {
+    send_error(client, "INVALID-ARGUMENT");
+    return;
+  }
+  if (parts[0] != get_ups_name()) {
+    send_error(client, "UNKNOWN-UPS");
+    return;
+  }
+  send_response(client, "DESC " + parts[0] + " " + parts[1] + " \"" +
+                        get_var_description(parts[1]) + "\"\n");
+}
+
+void NutServerComponent::handle_get_type(NutClient &client, const std::string &args) {
+  auto parts = split_args(args);
+  if (parts.size() != 2) {
+    send_error(client, "INVALID-ARGUMENT");
+    return;
+  }
+  if (parts[0] != get_ups_name()) {
+    send_error(client, "UNKNOWN-UPS");
+    return;
+  }
+  std::string value = get_ups_var(parts[1]);
+  if (value.empty()) {
+    send_error(client, "VAR-NOT-SUPPORTED");
+    return;
+  }
+  // No variables are writable (LIST RW is empty), so only NUMBER or STRING:<len>
+  bool numeric = value.find_first_not_of("-.0123456789") == std::string::npos;
+  std::string type = numeric ? "NUMBER" : "STRING:" + std::to_string(std::max<size_t>(value.size(), 64));
+  send_response(client, "TYPE " + parts[0] + " " + parts[1] + " " + type + "\n");
+}
+
+void NutServerComponent::handle_get_cmddesc(NutClient &client, const std::string &args) {
+  auto parts = split_args(args);
+  if (parts.size() != 2) {
+    send_error(client, "INVALID-ARGUMENT");
+    return;
+  }
+  if (parts[0] != get_ups_name()) {
+    send_error(client, "UNKNOWN-UPS");
+    return;
+  }
+  send_response(client, "CMDDESC " + parts[0] + " " + parts[1] + " \"" +
+                        get_cmd_description(parts[1]) + "\"\n");
+}
+
+const char *NutServerComponent::get_var_description(const std::string &var_name) {
+  // Texts from NUT's cmdvartab
+  static const std::pair<const char *, const char *> DESCRIPTIONS[] = {
+    {"device.mfr", "Device manufacturer"},
+    {"device.model", "Device model"},
+    {"device.serial", "Device serial number"},
+    {"device.type", "Device type (ups, pdu, scd, psu, ats)"},
+    {"ups.mfr", "UPS manufacturer"},
+    {"ups.model", "UPS model"},
+    {"ups.status", "UPS status"},
+    {"ups.serial", "UPS serial number"},
+    {"ups.firmware", "UPS firmware"},
+    {"ups.load", "Load on UPS (percent of full)"},
+    {"ups.realpower.nominal", "UPS real power rating (W)"},
+    {"ups.power.nominal", "UPS power rating (VA)"},
+    {"battery.charge", "Battery charge (percent of full)"},
+    {"battery.voltage", "Battery voltage (V)"},
+    {"battery.voltage.nominal", "Nominal battery voltage (V)"},
+    {"battery.runtime", "Battery runtime (seconds)"},
+    {"input.voltage", "Input voltage (V)"},
+    {"input.voltage.nominal", "Nominal input voltage (V)"},
+    {"input.frequency", "Input line frequency (Hz)"},
+    {"input.transfer.low", "Low voltage transfer point (V)"},
+    {"input.transfer.high", "High voltage transfer point (V)"},
+    {"output.voltage", "Output voltage (V)"},
+    {"output.voltage.nominal", "Nominal output voltage (V)"},
+  };
+  for (const auto &d : DESCRIPTIONS) {
+    if (var_name == d.first) return d.second;
+  }
+  return "Unavailable";  // what upsd answers when it has no description
+}
+
+const char *NutServerComponent::get_cmd_description(const std::string &command) {
+  static const std::pair<const char *, const char *> DESCRIPTIONS[] = {
+    {"beeper.enable", "Enable the UPS beeper"},
+    {"beeper.disable", "Disable the UPS beeper"},
+    {"beeper.mute", "Temporarily mute the UPS beeper"},
+    {"beeper.test", "Test the UPS beeper"},
+    {"test.battery.start.quick", "Start a quick battery test"},
+    {"test.battery.start.deep", "Start a deep battery test"},
+    {"test.battery.stop", "Stop the battery test"},
+    {"test.panel.start", "Start testing the UPS panel"},
+    {"test.panel.stop", "Stop a UPS panel test"},
+    {"test.ups.start", "Start testing the UPS panel"},
+    {"test.ups.stop", "Stop a UPS panel test"},
+  };
+  for (const auto &d : DESCRIPTIONS) {
+    if (command == d.first) return d.second;
+  }
+  return "Unavailable";
 }
 
 void NutServerComponent::handle_instcmd(NutClient &client, const std::string &args) {
@@ -755,14 +900,15 @@ std::string NutServerComponent::get_ups_var(const std::string &var_name) {
   }
   
   // Map variable names to data using data provider pattern
-  if (var_name == "ups.mfr") return get_ups_manufacturer();
-  if (var_name == "ups.model") return get_ups_model();
+  if (var_name == "ups.mfr" || var_name == "device.mfr") return get_ups_manufacturer();
+  if (var_name == "ups.model" || var_name == "device.model") return get_ups_model();
+  if (var_name == "device.type") return "ups";
   
   if (ups_hid_) {
     auto ups_data = ups_hid_->get_ups_data();
     
     // Device information variables
-    if (var_name == "ups.serial" && !ups_data.device.serial_number.empty()) {
+    if ((var_name == "ups.serial" || var_name == "device.serial") && !ups_data.device.serial_number.empty()) {
       return ups_data.device.serial_number;
     }
     if (var_name == "ups.firmware" && !ups_data.device.firmware_version.empty()) {
