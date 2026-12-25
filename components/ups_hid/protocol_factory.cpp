@@ -21,14 +21,48 @@ ProtocolFactory::get_fallback_registry() {
     return fallback_registry;
 }
 
+// Creator functions, defined in protocol_<name>.cpp
+std::unique_ptr<UpsProtocolBase> create_apc_protocol(UpsHidComponent* parent);
+std::unique_ptr<UpsProtocolBase> create_cyberpower_protocol(UpsHidComponent* parent);
+std::unique_ptr<UpsProtocolBase> create_generic_protocol(UpsHidComponent* parent);
+
 void ProtocolFactory::ensure_initialized() {
-    // Registries are initialized on first access due to static storage
-    // This function exists for explicit initialization if needed
+    // Protocols are registered explicitly here rather than by static constructors
+    // in their own translation units: with the ESP-IDF build, the component sources
+    // are linked from a static archive, and objects that nothing references (as the
+    // protocol files were) get left out together with their static registrars.
     static bool initialized = false;
-    if (!initialized) {
-        ESP_LOGD(FACTORY_TAG, "Protocol factory registries initialized");
-        initialized = true;
+    if (initialized) {
+        return;
     }
+    // Set first: register_*() calls back into ensure_initialized()
+    initialized = true;
+
+    auto make_info = [](CreatorFunc creator, const char* name, const char* desc,
+                        std::vector<uint16_t> vendors, int priority) {
+        ProtocolInfo info;
+        info.creator = creator;
+        info.name = name;
+        info.description = desc;
+        info.supported_vendors = std::move(vendors);
+        info.priority = priority;
+        return info;
+    };
+
+    register_protocol_for_vendor(0x051D, make_info(
+        create_apc_protocol, "APC HID Protocol",
+        "APC Back-UPS and Smart-UPS HID protocol implementation with comprehensive sensor support",
+        {0x051D}, 100));
+    register_protocol_for_vendor(0x0764, make_info(
+        create_cyberpower_protocol, "CyberPower HID Protocol",
+        "CyberPower CP series HID protocol with comprehensive sensor support and test functionality",
+        {0x0764}, 100));
+    register_fallback_protocol(make_info(
+        create_generic_protocol, "Generic HID Protocol",
+        "Universal HID protocol fallback for unknown UPS vendors with basic monitoring capabilities",
+        {}, 10));
+
+    ESP_LOGD(FACTORY_TAG, "Protocol factory registries initialized");
 }
 
 void ProtocolFactory::register_protocol_for_vendor(uint16_t vendor_id, 
