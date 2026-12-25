@@ -271,11 +271,16 @@ void NutServerComponent::disconnect_client(NutClient &client) {
 }
 
 void NutServerComponent::cleanup_inactive_clients() {
-  uint32_t now = millis();
   std::lock_guard<std::mutex> lock(clients_mutex_);
-  
+  // Read the clock only after taking the lock: the server task updates last_activity under this
+  // lock, so a timestamp taken before it could be older than last_activity and the unsigned
+  // subtraction below would wrap, disconnecting a client that just connected.
+  uint32_t now = millis();
+
   for (auto &client : clients_) {
-    if (client.is_active() && (now - client.last_activity) > CLIENT_TIMEOUT_MS) {
+    // Signed difference: robust to millis() wraparound and never treats a future timestamp as old.
+    int32_t idle_ms = static_cast<int32_t>(now - client.last_activity);
+    if (client.is_active() && idle_ms > static_cast<int32_t>(CLIENT_TIMEOUT_MS)) {
       ESP_LOGD(TAG, "Client timeout, disconnecting");
       disconnect_client(client);
     }
@@ -1199,6 +1204,9 @@ std::string NutServerComponent::get_ups_status() const {
   if (ups_hid_->is_charging()) {
     if (!status.empty()) status += " ";
     status += "CHRG";  // Charging
+  } else if (ups_hid_->is_discharging()) {
+    if (!status.empty()) status += " ";
+    status += "DISCHRG";  // Discharging (on battery, or online during a battery test)
   }
   
   if (ups_hid_->has_fault()) {

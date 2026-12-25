@@ -359,8 +359,9 @@ void CyberPowerProtocol::parse_present_status_report(const HidReport &report, Up
   bool fully_charged = (status_byte & 0x10) != 0;        // Offset 4
   bool time_limit_expired = (status_byte & 0x20) != 0;   // Offset 5
   
-  // Update power status based on AC presence
-  if (ac_present && !discharging) {
+  // Online/on-battery follows AC presence only. During a battery test the UPS reports
+  // AC present + discharging, which NUT shows as "OL DISCHRG", not "OB".
+  if (ac_present) {
     data.power.input_voltage = parent_->get_fallback_nominal_voltage();  // Use configured fallback voltage when AC present
     data.power.status = status::ONLINE;
   } else {
@@ -387,10 +388,12 @@ void CyberPowerProtocol::parse_present_status_report(const HidReport &report, Up
     }
   }
   
-  ESP_LOGD(CP_TAG, "Status: AC:%s Charging:%s OnBatt:%s LowBatt:%s BattStatus:\"%s\"", 
+  ESP_LOGD(CP_TAG, "Status: raw:0x%02X AC:%s Charging:%s Discharging:%s OnBatt:%s LowBatt:%s BattStatus:\"%s\"", 
+           status_byte,
            ac_present ? "Yes" : "No",
            charging ? "Yes" : "No", 
-           (!ac_present || discharging) ? "Yes" : "No",
+           discharging ? "Yes" : "No",
+           !ac_present ? "Yes" : "No",
            (low_battery || time_limit_expired) ? "Yes" : "No",
            data.battery.status.c_str());
 }
@@ -845,8 +848,7 @@ void CyberPowerProtocol::read_missing_dynamic_values(UpsData &data) {
     }
   }
   
-  // 5. Set static/derived values based on NUT behavior  
-  data.test.ups_test_result = test::RESULT_NO_TEST;  // Default test result
+  // Test result comes from report 0x14 (parse_test_result_report); don't overwrite it here.
   
   // NOTE: battery_status is now properly set based on charging state in parse_present_status_report
   
