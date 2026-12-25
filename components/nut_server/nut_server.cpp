@@ -7,6 +7,8 @@
 #include <sstream>
 #include <iomanip>
 #include <cstring>
+#include <cmath>
+#include <cstdio>
 
 #ifdef USE_ESP32
 #include "lwip/err.h"
@@ -479,12 +481,18 @@ void NutServerComponent::handle_list_var(NutClient &client, const std::string &a
   // Standard NUT variables mapping to actual UPS data
   std::vector<std::string> variables = {
     "device.mfr", "device.model", "device.serial", "device.type",
-    "ups.mfr", "ups.model", "ups.status", "ups.serial", "ups.firmware",
-    "battery.charge", "battery.voltage", "battery.voltage.nominal", "battery.runtime",
-    "input.voltage", "input.voltage.nominal", "input.frequency", 
-    "input.transfer.low", "input.transfer.high",
-    "output.voltage", "output.voltage.nominal", 
-    "ups.load", "ups.realpower.nominal", "ups.power.nominal"
+    "ups.mfr", "ups.model", "ups.status", "ups.serial", "ups.firmware", "ups.mfr.date",
+    "ups.vendorid", "ups.productid",
+    "battery.charge", "battery.charge.low", "battery.charge.warning",
+    "battery.voltage", "battery.voltage.nominal",
+    "battery.runtime", "battery.runtime.low", "battery.type", "battery.mfr.date",
+    "input.voltage", "input.voltage.nominal", "input.frequency",
+    "input.transfer.low", "input.transfer.high", "input.sensitivity",
+    "output.voltage", "output.voltage.nominal",
+    "ups.load", "ups.realpower.nominal", "ups.power.nominal",
+    "ups.beeper.status", "ups.test.result",
+    "ups.delay.shutdown", "ups.delay.start",
+    "ups.timer.shutdown", "ups.timer.start", "ups.timer.reboot"
   };
   
   for (const auto &var : variables) {
@@ -649,6 +657,22 @@ const char *NutServerComponent::get_var_description(const std::string &var_name)
     {"ups.status", "UPS status"},
     {"ups.serial", "UPS serial number"},
     {"ups.firmware", "UPS firmware"},
+    {"ups.mfr.date", "UPS manufacturing date"},
+    {"ups.vendorid", "Vendor ID for USB devices"},
+    {"ups.productid", "Product ID for USB devices"},
+    {"ups.beeper.status", "UPS beeper status"},
+    {"ups.test.result", "Results of last self test"},
+    {"ups.delay.shutdown", "Interval to wait after shutdown with delay command (seconds)"},
+    {"ups.delay.start", "Interval to wait before (re)starting the load (seconds)"},
+    {"ups.timer.shutdown", "Time before the load will be shutdown (seconds)"},
+    {"ups.timer.start", "Time before the load will be started (seconds)"},
+    {"ups.timer.reboot", "Time before the load will be rebooted (seconds)"},
+    {"battery.charge.low", "Remaining battery level when UPS switches to LB (percent)"},
+    {"battery.charge.warning", "Battery level when UPS switches to Warning state (percent)"},
+    {"battery.runtime.low", "Remaining battery runtime when UPS switches to LB (seconds)"},
+    {"battery.type", "Battery chemistry"},
+    {"battery.mfr.date", "Battery manufacturing date"},
+    {"input.sensitivity", "Input power sensitivity"},
     {"ups.load", "Load on UPS (percent of full)"},
     {"ups.realpower.nominal", "UPS real power rating (W)"},
     {"ups.power.nominal", "UPS power rating (VA)"},
@@ -913,6 +937,65 @@ std::string NutServerComponent::get_ups_var(const std::string &var_name) {
     }
     if (var_name == "ups.firmware" && !ups_data.device.firmware_version.empty()) {
       return ups_data.device.firmware_version;
+    }
+    if (var_name == "ups.mfr.date" && !ups_data.device.mfr_date.empty()) {
+      return ups_data.device.mfr_date;
+    }
+    if (var_name == "ups.vendorid" || var_name == "ups.productid") {
+      uint16_t id = var_name == "ups.vendorid" ? ups_data.device.usb_vendor_id : ups_data.device.usb_product_id;
+      if (id != 0) {
+        char buf[5];
+        snprintf(buf, sizeof(buf), "%04x", id);
+        return buf;
+      }
+    }
+
+    // Thresholds, settings and test state
+    if (var_name == "battery.charge.low" && !std::isnan(ups_data.battery.charge_low)) {
+      return std::to_string(static_cast<int>(ups_data.battery.charge_low));
+    }
+    if (var_name == "battery.charge.warning" && !std::isnan(ups_data.battery.charge_warning)) {
+      return std::to_string(static_cast<int>(ups_data.battery.charge_warning));
+    }
+    if (var_name == "battery.runtime.low" && !std::isnan(ups_data.battery.runtime_low)) {
+      // ups_hid stores minutes, NUT uses seconds
+      return std::to_string(static_cast<int>(std::lround(ups_data.battery.runtime_low * 60.0f)));
+    }
+    if (var_name == "battery.type" && !ups_data.battery.type.empty()) {
+      return ups_data.battery.type;
+    }
+    if (var_name == "battery.mfr.date" && !ups_data.battery.mfr_date.empty()) {
+      return ups_data.battery.mfr_date;
+    }
+    if (var_name == "input.sensitivity" && !ups_data.config.input_sensitivity.empty() &&
+        ups_data.config.input_sensitivity != "unknown") {
+      return ups_data.config.input_sensitivity;
+    }
+    if (var_name == "ups.beeper.status") {
+      // NUT values are enabled/disabled/muted; some protocols store the action name instead
+      const std::string &beeper = ups_data.config.beeper_status;
+      if (beeper == "enabled" || beeper == "enable") return "enabled";
+      if (beeper == "disabled" || beeper == "disable") return "disabled";
+      if (beeper == "muted" || beeper == "mute") return "muted";
+    }
+    if (var_name == "ups.test.result" && !ups_data.test.ups_test_result.empty()) {
+      return ups_data.test.ups_test_result;
+    }
+    // -1 means "not set" for these in ups_hid
+    if (var_name == "ups.delay.shutdown" && ups_data.config.delay_shutdown != -1) {
+      return std::to_string(ups_data.config.delay_shutdown);
+    }
+    if (var_name == "ups.delay.start" && ups_data.config.delay_start != -1) {
+      return std::to_string(ups_data.config.delay_start);
+    }
+    if (var_name == "ups.timer.shutdown" && ups_data.test.timer_shutdown != -1) {
+      return std::to_string(ups_data.test.timer_shutdown);
+    }
+    if (var_name == "ups.timer.start" && ups_data.test.timer_start != -1) {
+      return std::to_string(ups_data.test.timer_start);
+    }
+    if (var_name == "ups.timer.reboot" && ups_data.test.timer_reboot != -1) {
+      return std::to_string(ups_data.test.timer_reboot);
     }
     
     // Battery variables
