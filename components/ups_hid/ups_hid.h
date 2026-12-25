@@ -102,6 +102,7 @@ namespace esphome
       bool is_on_battery() const;  
       bool is_low_battery() const;
       bool is_charging() const;
+      bool is_discharging() const;
       bool has_fault() const;
       bool is_overloaded() const;
       float get_battery_level() const;

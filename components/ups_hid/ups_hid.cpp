@@ -670,16 +670,31 @@ void UpsHidComponent::set_fast_polling_mode(bool enable) {
 }
 
 // Convenient state getters for lambda expressions (no sensor entities required)
+// Prefer the status the protocol decoded from the UPS's status bits (may carry a suffix such
+// as " - Overload"); fall back to input voltage validity when no status was decoded.
+static bool status_starts_with(const std::string &status, const char *prefix) {
+  return status.rfind(prefix, 0) == 0;
+}
+
 bool UpsHidComponent::is_online() const {
   std::lock_guard<std::mutex> lock(data_mutex_);
-  // UPS is online when input voltage is valid (same logic as binary sensor update)
+  const std::string &status = ups_data_.power.status;
+  if (status_starts_with(status, status::ONLINE)) return true;
+  if (status_starts_with(status, status::ON_BATTERY)) return false;
   return ups_data_.power.input_voltage_valid();
 }
 
 bool UpsHidComponent::is_on_battery() const {
   std::lock_guard<std::mutex> lock(data_mutex_);
-  // UPS is on battery when NOT online (opposite of online state)
+  const std::string &status = ups_data_.power.status;
+  if (status_starts_with(status, status::ON_BATTERY)) return true;
+  if (status_starts_with(status, status::ONLINE)) return false;
   return !ups_data_.power.input_voltage_valid();
+}
+
+bool UpsHidComponent::is_discharging() const {
+  std::lock_guard<std::mutex> lock(data_mutex_);
+  return status_starts_with(ups_data_.battery.status, battery_status::DISCHARGING);
 }
 
 bool UpsHidComponent::is_low_battery() const {
