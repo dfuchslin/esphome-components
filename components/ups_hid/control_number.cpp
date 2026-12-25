@@ -8,7 +8,7 @@ static const char *const TAG_NUMBER = "ups_hid.number";
 
 void UpsDelayNumber::setup() {
   ESP_LOGD(TAG_NUMBER, "Setting up UPS delay number '%s' for %s", 
-           this->get_name().c_str(), this->delay_type_to_string());
+           LOG_STR_ARG(this->get_log_name()), this->delay_type_to_string());
 }
 
 void UpsDelayNumber::dump_config() {

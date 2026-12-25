@@ -2,12 +2,15 @@
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
+from esphome.components.esp32 import add_idf_component
 from esphome.const import (
     CONF_ID,
     CONF_UPDATE_INTERVAL,
 )
 
 DEPENDENCIES = ["esp32"]
+# control_*/sensor_* sources are always compiled and include these headers
+AUTO_LOAD = ["sensor", "binary_sensor", "text_sensor", "button", "number"]
 MULTI_CONF = True
 
 CONF_SIMULATION_MODE = "simulation_mode"
@@ -136,6 +139,10 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+
+    # ESP-IDF 6 moved the USB host stack out of IDF into a managed component.
+    # Same version ESPHome's own usb_host component uses.
+    add_idf_component(name="espressif/usb", ref="1.6.1")
 
     cg.add(var.set_simulation_mode(config[CONF_SIMULATION_MODE]))
     
