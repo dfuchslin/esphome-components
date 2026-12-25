@@ -110,7 +110,12 @@ protected:
   void handle_list_var(NutClient &client, const std::string &args);
   void handle_get_var(NutClient &client, const std::string &args);
   void handle_list_cmd(NutClient &client, const std::string &args);
-  void handle_list_clients(NutClient &client);
+  void handle_list_clients(NutClient &client, const std::string &args);
+  void handle_get_upsdesc(NutClient &client, const std::string &args);
+  void handle_get_numlogins(NutClient &client, const std::string &args);
+  void handle_get_desc(NutClient &client, const std::string &args);
+  void handle_get_type(NutClient &client, const std::string &args);
+  void handle_get_cmddesc(NutClient &client, const std::string &args);
   void handle_instcmd(NutClient &client, const std::string &args);
   void handle_version(NutClient &client);
   void handle_netver(NutClient &client);
@@ -135,6 +140,8 @@ protected:
   std::string get_ups_description();
   std::string get_ups_name();  // Dynamic UPS name from component
   std::vector<std::string> get_available_commands();
+  static const char *get_var_description(const std::string &var_name);
+  static const char *get_cmd_description(const std::string &command);
   bool execute_command(const std::string &command);
   std::string format_nut_value(const std::string &value);
   std::vector<std::string> split_args(const std::string &args);
