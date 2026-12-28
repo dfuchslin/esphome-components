@@ -15,9 +15,8 @@ static const char *const ESP32_USB_TAG = "ups_hid.esp32_usb";
 #define USB_CLASS_HID 0x03
 #endif
 
-Esp32UsbTransport::Esp32UsbTransport() {
-    memset(&device_, 0, sizeof(device_));
-}
+// device_ is zeroed by UsbDevice's default member initializers
+Esp32UsbTransport::Esp32UsbTransport() = default;
 
 Esp32UsbTransport::~Esp32UsbTransport() {
     deinitialize();
